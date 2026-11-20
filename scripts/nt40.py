@@ -19,8 +19,10 @@ Usage:
 """
 
 import argparse
+import os
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -75,10 +77,21 @@ Examples:
         help="Day number (1–40) or range (e.g. 1-5, 16-17)",
     )
     parser.add_argument(
+        "--date",
+        type=str,
+        default=None,
+        help="Date folder (YYYYMMDD, default: today in PDT when -o is not specified)",
+    )
+    parser.add_argument(
         "-o", "--output",
         type=str,
         default=None,
-        help="Output directory (default: audio/nt-40days/)",
+        help="Output directory (default: audio/<date>/ if --date is set, else audio/nt-40days/)",
+    )
+    parser.add_argument(
+        "--mp4",
+        action="store_true",
+        help="Enable MP4 video generation (disabled by default)",
     )
     parser.add_argument("--speech-volume", type=int, default=4)
     parser.add_argument(
@@ -157,8 +170,16 @@ Examples:
         print("❌ No valid days to generate.")
         return 1
 
-    out_dir = Path(args.output) if args.output else REPO_ROOT / "audio" / PLAN_ID
+    if args.output:
+        out_dir = Path(args.output)
+    elif args.date:
+        out_dir = REPO_ROOT / "audio" / args.date.strip()
+    else:
+        out_dir = REPO_ROOT / "audio" / PLAN_ID
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    is_vps = "VPS_WEBHOOK_SECRET" in os.environ
+    filename_lang = "ascii" if is_vps else "zh-tw"
 
     generate = REPO_ROOT / "scripts" / "generate_plan_audio.py"
 
@@ -196,6 +217,7 @@ Examples:
             "--speed", "1.5",
             "--bgm",
             "--bgm-splits", "1",
+            "--filename-lang", filename_lang,
         ]
         if args.use_tts:
             cmd.append("--use-tts")

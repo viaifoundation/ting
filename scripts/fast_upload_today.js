@@ -16,7 +16,8 @@ const CATEGORY_MAP = {
     'wisdom-praise-6month': 4,
     'psalms-proverbs-372': 5,
     'wisdom-praise-30days': 6,
-    'qt-daily': 7
+    'qt-daily': 7,
+    'nt-40days': 22
 };
 
 const TAG_MAP = {
@@ -46,6 +47,8 @@ function determineCategoryAndTags(relPath, fileName) {
     } else if (fileName.includes('半年智慧讚美') || relPath.includes('wisdom-praise-6month')) {
         catId = CATEGORY_MAP['wisdom-praise-6month'];
         tags.push(TAG_MAP['psalms'], TAG_MAP['proverbs']);
+    } else if (fileName.includes('40天新約挑戰') || fileName.includes('40天新约挑战') || relPath.includes('nt-40days')) {
+        catId = CATEGORY_MAP['nt-40days'];
     }
 
     if (fileName.includes('對照') || relPath.includes('male-female')) {
@@ -87,7 +90,7 @@ function buildPostContent(filePath, title, audioUrl, mediaId = null) {
 <p><strong>朗讀計劃：</strong> ${title}</p>
 <p><em>內容取自 YouVersion「今日經文」與「讀經計劃」。</em></p>
 <p><em>聖經語音由 Everest (女聲) 與 閻大衛 (男聲) 老師提供。</em></p>
-<p><em>閱讀聆聽，盡在唯愛 AI 基金會。VOTD 今日經文：https://votd.vi.fyi，Shema 讀經計劃：https://ting.vi.fyi</em></p>
+<p><em>閱讀聆聽，盡在唯愛智能基金會。VOTD 今日經文：https://votd.vi.fyi，Shema 讀經計劃：https://ting.vi.fyi</em></p>
         `.trim();
     }
 
