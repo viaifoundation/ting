@@ -47,30 +47,61 @@ TRANSLATION_COLUMNS: dict[str, str] = {
 }
 
 
-def _ensure_credit_audio_files(credits_dir: Path):
-    """Ensure credit audio MP3 files exist in assets/audio/credits."""
+CREDIT_TEXTS_TW = (
+    "內容取自 YouVersion「今日經文」與「讀經計劃」。",
+    "聖經語音由 Everest (女聲) 與 閻大衛 (男聲) 老師提供。",
+    "閱讀聆聽，盡在唯愛智能基金會。VOTD 今日經文：v o t d 點 v i 點 f y i，Shema 讀經計劃：t i n g 點 v i 點 f y i",
+)
+
+CREDIT_TEXTS_CN = (
+    "内容取自 YouVersion「今日经文」与「读经计划」。",
+    "圣经语音由 Everest (女声) 与 阎大卫 (男声) 老师提供。",
+    "阅读聆听，尽在唯爱智能基金会。VOTD 今日经文：v o t d 点 v i 点 f y i，Shema 读经计划：t i n g 点 v i 点 f y i",
+)
+
+# Rotate across TW and CN Mandarin voice sets (alternating female/male per credit line)
+CREDIT_VOICE_SETS = [
+    ("tw_1", "tw", ("zh-TW-HsiaoChenNeural", "zh-TW-YunJheNeural", "zh-TW-HsiaoYuNeural")),
+    ("cn_1", "cn", ("zh-CN-XiaoxiaoNeural", "zh-CN-YunyangNeural", "zh-CN-XiaoyiNeural")),
+    ("tw_2", "tw", ("zh-TW-YunJheNeural", "zh-TW-HsiaoChenNeural", "zh-TW-YunJheNeural")),
+    ("cn_2", "cn", ("zh-CN-YunxiNeural", "zh-CN-XiaoxiaoNeural", "zh-CN-YunyangNeural")),
+]
+
+
+def _pick_credit_voice_set(seed_key: str):
+    """Deterministically select a TW or CN credit voice set based on output filename/date."""
+    import hashlib
+    digest = hashlib.md5(seed_key.encode("utf-8")).digest()
+    idx = int.from_bytes(digest[:4], "big") % len(CREDIT_VOICE_SETS)
+    return CREDIT_VOICE_SETS[idx]
+
+
+def _ensure_credit_audio_files(credits_dir: Path, seed_key: str = "") -> list[Path]:
+    """Ensure cached credit audio MP3 files exist for the selected TW/CN voice set."""
     credits_dir.mkdir(parents=True, exist_ok=True)
-    c1_path = credits_dir / "credit_1.mp3"
-    c2_path = credits_dir / "credit_2.mp3"
-    c3_path = credits_dir / "credit_3.mp3"
-    if c1_path.exists() and c2_path.exists() and c3_path.exists():
-        return
+    set_name, locale_key, voices = _pick_credit_voice_set(seed_key or "default")
+    texts = CREDIT_TEXTS_TW if locale_key == "tw" else CREDIT_TEXTS_CN
+    paths = [credits_dir / f"v2_{set_name}_credit_{i}.mp3" for i in (1, 2, 3)]
+
+    if all(p.exists() and p.stat().st_size > 0 for p in paths):
+        print(f"🎙️  Credit voices [{set_name}]: {', '.join(voices)}")
+        return paths
+
     import asyncio
     import edge_tts
+
     async def gen():
-        if not c1_path.exists():
-            c1 = edge_tts.Communicate("內容取自 YouVersion「今日經文」與「讀經計劃」。", "zh-TW-HsiaoChenNeural")
-            await c1.save(str(c1_path))
-        if not c2_path.exists():
-            c2 = edge_tts.Communicate("聖經語音由 Everest (女聲) 與 閻大衛 (男聲) 老師提供。", "zh-TW-YunJheNeural")
-            await c2.save(str(c2_path))
-        if not c3_path.exists():
-            c3 = edge_tts.Communicate("閱讀聆聽，盡在唯愛智能基金會。VOTD 今日經文：v o t d 點 v i 點 f y i，Shema 讀經計劃：t i n g 點 v i 點 f y i", "zh-TW-HsiaoChenNeural")
-            await c3.save(str(c3_path))
+        for p, txt, voice in zip(paths, texts, voices):
+            if not (p.exists() and p.stat().st_size > 0):
+                comm = edge_tts.Communicate(txt, voice)
+                await comm.save(str(p))
+
     try:
+        print(f"🎙️  Generating credit voices [{set_name}]: {', '.join(voices)}")
         asyncio.run(gen())
     except Exception as e:
         print(f"⚠️ Warning: Could not generate credit audio: {e}")
+    return paths
 
 
 def _speedup_ffmpeg(seg: AudioSegment, speed: float) -> AudioSegment:
@@ -421,10 +452,9 @@ Examples:
     # Trim trailing silence
     combined = combined[:-args.gap_ms] if args.gap_ms > 0 else combined
 
-    # Append spoken audio credits at the end
+    # Append spoken audio credits at the end (rotating TW and CN Mandarin voices)
     credits_dir = repo_root / "assets" / "audio" / "credits"
-    _ensure_credit_audio_files(credits_dir)
-    credit_files = [credits_dir / f"credit_{i}.mp3" for i in (1, 2, 3)]
+    credit_files = _ensure_credit_audio_files(credits_dir, seed_key=str(output_path.name))
     credit_silence = AudioSegment.silent(duration=800)
     for cf in credit_files:
         if cf.exists():
