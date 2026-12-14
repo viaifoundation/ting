@@ -7,7 +7,8 @@ const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
 
-const WP_URL = "https://ting.vi.fyi/wp-json/wp/v2";
+const WP_SITE = (process.env.SHEMA_WP_SITE || "https://shema.viaifoundation.org").replace(/\/+$/, "");
+const WP_URL = `${WP_SITE}/wp-json/wp/v2`;
 const AUTH_HEADER = require('./wp_auth').getWordPressAuthHeader();
 
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -53,16 +54,16 @@ async function main() {
     const context = await browser.newContext();
     const page = await context.newPage();
 
-    console.log("Navigating to https://ting.vi.fyi/ to solve WAF challenge...");
-    await page.goto("https://ting.vi.fyi/", { waitUntil: "networkidle" });
+    console.log(`Navigating to ${WP_SITE}/ to establish session...`);
+    await page.goto(`${WP_SITE}/`, { waitUntil: "networkidle" });
     await page.waitForTimeout(3000);
 
     // Fetch all posts
     console.log("Fetching existing posts from WordPress...");
-    const posts = await page.evaluate(async (authHeader) => {
-        const res = await fetch("https://ting.vi.fyi/wp-json/wp/v2/posts?per_page=100", { headers: { Authorization: authHeader } });
+    const posts = await page.evaluate(async ({ authHeader, wpUrl }) => {
+        const res = await fetch(`${wpUrl}/posts?per_page=100`, { headers: { Authorization: authHeader } });
         return await res.json();
-    }, AUTH_HEADER);
+    }, { authHeader: AUTH_HEADER, wpUrl: WP_URL });
 
     console.log(`Found ${posts.length} posts on WordPress.\n`);
 
@@ -79,14 +80,14 @@ async function main() {
             console.log(`  Target Date:  ${targetDate}`);
 
             if (currentDate !== targetDate) {
-                const updateRes = await page.evaluate(async ({ id, targetDate, authHeader }) => {
-                    const res = await fetch(`https://ting.vi.fyi/wp-json/wp/v2/posts/${id}`, {
+                const updateRes = await page.evaluate(async ({ id, targetDate, authHeader, wpUrl }) => {
+                    const res = await fetch(`${wpUrl}/posts/${id}`, {
                         method: "POST",
                         headers: { "Content-Type": "application/json", Authorization: authHeader },
                         body: JSON.stringify({ date: targetDate })
                     });
                     return { status: res.status, data: await res.json() };
-                }, { id: postId, targetDate, authHeader: AUTH_HEADER });
+                }, { id: postId, targetDate, authHeader: AUTH_HEADER, wpUrl: WP_URL });
 
                 if (updateRes.status === 200) {
                     console.log(`  ✓ Updated date to: ${updateRes.data.date}`);

@@ -6,7 +6,7 @@ Daily Ting runner:
    - qt.py: 半年歷史時序 + 半年智慧讚美 (2 audios)
    - chrono.py: 年度歷史時序 (1 audio)
    - psprov.py: 31天 & 372天 智慧讚美 (輪流 + 對照, 4 audios)
-3. Uploads the audio files to WordPress (https://ting.weiai.ai/).
+3. Uploads the audio files to WordPress (https://shema.viaifoundation.org/).
 
 Usage:
   python scripts/daily.py                 # Today's reading in PDT
