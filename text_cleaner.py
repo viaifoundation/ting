@@ -45,6 +45,7 @@ def convert_urls_to_speech(text):
     # Step 2: Handle known domain patterns
     # Use '点' for periods in known domains, no extra spaces.
     text = re.sub(r'\.vi\.fyi\b', '点vi点fyi', text)
+    text = re.sub(r'\.viaifoundation\.org\b', '点viaifoundation点org', text)
     
     # Step 3: Handle votd prefix
     # Removed spelling spaces to avoid extra gaps.
@@ -57,8 +58,15 @@ def fix_pronunciation(text):
     """
     Substitutes characters to force correct TTS pronunciation.
     """
-    # 祢 (Nǐ) -> 你 (Nǐ) for God
+    # 祢 / 禰 / 袮 (Nǐ) -> 你 (Nǐ) for God (handles Simplified, Traditional, and Variant)
     text = text.replace("祢", "你")
+    text = text.replace("禰", "你")
+    text = text.replace("袮", "你")
+
+    # 牧長 / 牧长 (Mùzhǎng) -> 牧掌 (force pronunciation "Zhǎng" instead of "Cháng")
+    # Using '掌' as a phonetic guide for TTS/LLM so it does not read 長/长 as 常.
+    text = text.replace("牧長", "牧掌")
+    text = text.replace("牧长", "牧掌")
     
     # 使徒行傳 -> 使徒行賺 (force pronunciation "Zhuàn" instead of "Chuán")
     # Using '賺' as a phonetic guide for the TTS.
@@ -150,6 +158,24 @@ def restore_pronunciation_for_display(text):
     text = text.replace("薩母耳", "撒母耳")
     text = text.replace("額巴底亞", "俄巴底亞")
     text = text.replace("额巴底亚", "俄巴底亚")
+
+    # Pastor/Elder phonetic substitutions: 牧掌 -> 牧長 / 牧长
+    if "牧掌" in text:
+        trad_chars = set("們後處與從會為這說經聖傳靈國門見時華來禱愛讚無賜萬樂")
+        simp_chars = set("们后处与从会为这说经圣传灵国门见时华来祷爱赞无赐万乐")
+        trad_count = sum(1 for c in text if c in trad_chars)
+        simp_count = sum(1 for c in text if c in simp_chars)
+        if simp_count > trad_count:
+            text = text.replace("牧掌", "牧长")
+        else:
+            text = text.replace("牧掌", "牧長")
+
+    # Restore phonetic URLs for subtitle display
+    text = re.sub(r"s\s*o\s*h\s*[点點]\s*v\s*i\s*[点點]\s*f\s*y\s*i", "soh.vi.fyi", text, flags=re.IGNORECASE)
+    text = re.sub(r"v\s*o\s*t\s*d\s*[点點]\s*v\s*i\s*[点點]\s*f\s*y\s*i", "votd.vi.fyi", text, flags=re.IGNORECASE)
+    text = re.sub(r"t\s*i\s*n\s*g\s*[点點]\s*v\s*i\s*[点點]\s*f\s*y\s*i", "ting.vi.fyi", text, flags=re.IGNORECASE)
+    text = re.sub(r"s\s*h\s*e\s*m\s*a\s*[点點]\s*v\s*i\s*[点點]\s*f\s*y\s*i", "shema.vi.fyi", text, flags=re.IGNORECASE)
+    text = re.sub(r"h\s*e\s*a\s*r\s*[点點]\s*v\s*i\s*[点點]\s*f\s*y\s*i", "hear.vi.fyi", text, flags=re.IGNORECASE)
 
     return text
 
@@ -266,6 +292,8 @@ def clean_text(text):
     """
     Basic text cleaning alias to prevent premature phonetic substitution (RAG)
     before Bible verse, date, or filename extraction.
+    Also normalizes divine pronoun (祢/禰/袮) to '你' to ensure correct TTS pronunciation.
     """
-    return clean_text_basic(text)
+    text = clean_text_basic(text)
+    return text.replace("祢", "你").replace("禰", "你").replace("袮", "你")
 

@@ -8,8 +8,9 @@ const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
 
-const WP_URL = "https://ting.weiai.ai/wp-json/wp/v2";
-const AUTH_HEADER = "Basic " + Buffer.from("michaelhuo:oWCV Kh7h 77oL HILK Nsh8 CR07").toString("base64");
+const WP_SITE = (process.env.SHEMA_WP_SITE || "https://shema.viaifoundation.org").replace(/\/+$/, "");
+const WP_URL = `${WP_SITE}/wp-json/wp/v2`;
+const AUTH_HEADER = require('./wp_auth').getWordPressAuthHeader();
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const AUDIO_DIR = path.join(REPO_ROOT, 'audio');
@@ -21,7 +22,8 @@ const CATEGORY_MAP = {
     'wisdom-praise-6month': 4,
     'psalms-proverbs-372': 5,
     'wisdom-praise-30days': 6,
-    'qt-daily': 7
+    'qt-daily': 7,
+    'nt-40days': 21
 };
 
 // Tag Mapping (slug -> ID)
@@ -62,6 +64,8 @@ function determineCategoryAndTags(relPath, fileName) {
     } else if (fileName.includes('半年智慧讚美')) {
         catId = CATEGORY_MAP['wisdom-praise-6month'];
         tags.push(TAG_MAP['psalms'], TAG_MAP['proverbs']);
+    } else if (fileName.includes('40天新約挑戰') || fileName.includes('40天新约挑战') || relPath.includes('nt-40days')) {
+        catId = CATEGORY_MAP['nt-40days'];
     }
 
     return { catId, tags: Array.from(new Set(tags)) };
@@ -97,7 +101,7 @@ function buildPostContent(filePath, title, audioUrl, mediaId = null) {
 <p><strong>朗讀計劃：</strong> ${title}</p>
 <p><em>內容取自 YouVersion「今日經文」與「讀經計劃」。</em></p>
 <p><em>聖經語音由 Everest (女聲) 與 閻大衛 (男聲) 老師提供。</em></p>
-<p><em>閱讀聆聽，盡在唯愛 AI 基金會。VOTD 今日經文：https://votd.vi.fyi，Shema 讀經計劃：https://ting.vi.fyi</em></p>
+<p><em>閱讀聆聽，盡在唯愛智能基金會。VOTD 今日經文：https://votd.vi.fyi，Shema 讀經計劃：https://ting.vi.fyi</em></p>
         `.trim();
     }
 
@@ -180,11 +184,9 @@ async function main() {
     const context = await browser.newContext();
     const page = await context.newPage();
 
-    console.log("Navigating to https://ting.vi.fyi/ to solve WAF challenge...");
-    await page.goto("https://ting.vi.fyi/", { waitUntil: "networkidle" });
+    console.log(`Navigating to ${WP_SITE}/ to establish session...`);
+    await page.goto(`${WP_SITE}/`, { waitUntil: "networkidle" });
     await page.waitForTimeout(3000);
-
-    await page.setExtraHTTPHeaders({ 'Authorization': AUTH_HEADER });
 
     let totalPublished = 0;
     let totalSkipped = 0;
@@ -210,9 +212,9 @@ async function main() {
             console.log(`     Title: ${title}`);
 
             // Check if post already exists on WordPress
-            const existsRes = await page.evaluate(async ({ postTitle, authHeader }) => {
+            const existsRes = await page.evaluate(async ({ postTitle, authHeader, wpUrl }) => {
                 try {
-                    const res = await fetch(`https://ting.weiai.ai/wp-json/wp/v2/posts?search=${encodeURIComponent(postTitle)}`, {
+                    const res = await fetch(`${wpUrl}/posts?search=${encodeURIComponent(postTitle)}`, {
                         headers: { "Authorization": authHeader }
                     });
                     if (res.ok) {
@@ -224,7 +226,7 @@ async function main() {
                 } catch (e) {
                     return false;
                 }
-            }, { postTitle: title, authHeader: AUTH_HEADER });
+            }, { postTitle: title, authHeader: AUTH_HEADER, wpUrl: WP_URL });
 
             if (existsRes) {
                 console.log(`     ℹ Post already exists, skipping.`);
@@ -238,7 +240,7 @@ async function main() {
             const base64Data = fileBuf.toString('base64');
 
             // 1. Upload Media via REST API
-            const mediaRes = await page.evaluate(async ({ fileName, base64Data, authHeader }) => {
+            const mediaRes = await page.evaluate(async ({ fileName, base64Data, authHeader, wpUrl }) => {
                 try {
                     const byteCharacters = atob(base64Data);
                     const byteNumbers = new Array(byteCharacters.length);
@@ -248,7 +250,7 @@ async function main() {
                     const byteArray = new Uint8Array(byteNumbers);
                     const blob = new Blob([byteArray], { type: 'audio/mpeg' });
 
-                    const res = await fetch("https://ting.weiai.ai/wp-json/wp/v2/media", {
+                    const res = await fetch(`${wpUrl}/media`, {
                         method: "POST",
                         headers: {
                             "Authorization": authHeader,
@@ -268,7 +270,7 @@ async function main() {
                 } catch (err) {
                     return { status: 500, data: { message: err.toString() } };
                 }
-            }, { fileName, base64Data, authHeader: AUTH_HEADER });
+            }, { fileName, base64Data, authHeader: AUTH_HEADER, wpUrl: WP_URL });
 
             if (mediaRes.status !== 201 && mediaRes.status !== 200) {
                 console.log(`     ⚠️ Media Upload skipped/failed (${mediaRes.status}):`, (mediaRes.data?.message || mediaRes.data).slice(0, 100));
@@ -286,9 +288,9 @@ async function main() {
                     tags: tags
                 };
 
-                const postRes = await page.evaluate(async ({ pData, authHeader }) => {
+                const postRes = await page.evaluate(async ({ pData, authHeader, wpUrl }) => {
                     try {
-                        const res = await fetch("https://ting.weiai.ai/wp-json/wp/v2/posts", {
+                        const res = await fetch(`${wpUrl}/posts`, {
                             method: "POST",
                             headers: { 
                                 "Authorization": authHeader,
@@ -300,7 +302,7 @@ async function main() {
                     } catch(err) {
                         return { status: 500, data: { message: err.toString() } };
                     }
-                }, { pData: postData, authHeader: AUTH_HEADER });
+                }, { pData: postData, authHeader: AUTH_HEADER, wpUrl: WP_URL });
 
                 if (postRes.status === 201 || postRes.status === 200) {
                     console.log(`     ✓ Post Published (CDN Fallback): ${postRes.data.link}`);
@@ -329,9 +331,9 @@ async function main() {
                 featured_media: mediaId
             };
 
-            const postRes = await page.evaluate(async ({ pData, authHeader }) => {
+            const postRes = await page.evaluate(async ({ pData, authHeader, wpUrl }) => {
                 try {
-                    const res = await fetch("https://ting.weiai.ai/wp-json/wp/v2/posts", {
+                    const res = await fetch(`${wpUrl}/posts`, {
                         method: "POST",
                         headers: { 
                             "Authorization": authHeader,
@@ -343,7 +345,7 @@ async function main() {
                 } catch(err) {
                     return { status: 500, data: { message: err.toString() } };
                 }
-            }, { pData: postData, authHeader: AUTH_HEADER });
+            }, { pData: postData, authHeader: AUTH_HEADER, wpUrl: WP_URL });
 
             if (postRes.status === 201 || postRes.status === 200) {
                 console.log(`     ✓ Post Published: ${postRes.data.link}`);

@@ -5,8 +5,9 @@ const os = require('os');
 const { execSync } = require('child_process');
 const { chromium } = require('playwright');
 
-const WP_URL = "https://ting.weiai.ai/wp-json/wp/v2";
-const AUTH_HEADER = "Basic " + Buffer.from("michaelhuo:oWCV Kh7h 77oL HILK Nsh8 CR07").toString("base64");
+const WP_SITE = (process.env.SHEMA_WP_SITE || "https://shema.viaifoundation.org").replace(/\/+$/, "");
+const WP_URL = `${WP_SITE}/wp-json/wp/v2`;
+const AUTH_HEADER = require('./wp_auth').getWordPressAuthHeader();
 const REPO_ROOT = path.resolve(__dirname, '..');
 const AUDIO_DIR = path.join(REPO_ROOT, 'audio');
 
@@ -16,7 +17,8 @@ const CATEGORY_MAP = {
     'wisdom-praise-6month': 4,
     'psalms-proverbs-372': 5,
     'wisdom-praise-30days': 6,
-    'qt-daily': 7
+    'qt-daily': 7,
+    'nt-40days': 21
 };
 
 const TAG_MAP = {
@@ -46,6 +48,8 @@ function determineCategoryAndTags(relPath, fileName) {
     } else if (fileName.includes('半年智慧讚美') || relPath.includes('wisdom-praise-6month')) {
         catId = CATEGORY_MAP['wisdom-praise-6month'];
         tags.push(TAG_MAP['psalms'], TAG_MAP['proverbs']);
+    } else if (fileName.includes('40天新約挑戰') || fileName.includes('40天新约挑战') || relPath.includes('nt-40days')) {
+        catId = CATEGORY_MAP['nt-40days'];
     }
 
     if (fileName.includes('對照') || relPath.includes('male-female')) {
@@ -87,7 +91,7 @@ function buildPostContent(filePath, title, audioUrl, mediaId = null) {
 <p><strong>朗讀計劃：</strong> ${title}</p>
 <p><em>內容取自 YouVersion「今日經文」與「讀經計劃」。</em></p>
 <p><em>聖經語音由 Everest (女聲) 與 閻大衛 (男聲) 老師提供。</em></p>
-<p><em>閱讀聆聽，盡在唯愛 AI 基金會。VOTD 今日經文：https://votd.vi.fyi，Shema 讀經計劃：https://ting.vi.fyi</em></p>
+<p><em>閱讀聆聽，盡在唯愛智能基金會。VOTD 今日經文：https://votd.vi.fyi，Shema 讀經計劃：https://ting.vi.fyi</em></p>
         `.trim();
     }
 
@@ -160,8 +164,8 @@ async function main() {
     const context = await browser.newContext();
     const page = await context.newPage();
 
-    console.log("Solving WAF challenge at https://ting.weiai.ai...");
-    await page.goto("https://ting.weiai.ai/", { waitUntil: "networkidle" });
+    console.log(`Opening ${WP_SITE} to establish session...`);
+    await page.goto(`${WP_SITE}/`, { waitUntil: "networkidle" });
     await page.waitForTimeout(2000);
 
     let successCount = 0;
@@ -178,9 +182,9 @@ async function main() {
         console.log(`  Title: ${title} | Category: ${catId}`);
 
         // Check if post already published
-        const existingCheck = await page.evaluate(async ({ searchTitle, authHeader }) => {
+        const existingCheck = await page.evaluate(async ({ searchTitle, authHeader, wpUrl }) => {
             try {
-                const res = await fetch(`https://ting.weiai.ai/wp-json/wp/v2/posts?search=${encodeURIComponent(searchTitle)}&per_page=5`, {
+                const res = await fetch(`${wpUrl}/posts?search=${encodeURIComponent(searchTitle)}&per_page=5`, {
                     headers: { "Authorization": authHeader }
                 });
                 if (res.ok) {
@@ -199,7 +203,7 @@ async function main() {
             } catch(e) {
                 return { exists: false };
             }
-        }, { searchTitle: title, authHeader: AUTH_HEADER });
+        }, { searchTitle: title, authHeader: AUTH_HEADER, wpUrl: WP_URL });
 
         if (existingCheck.exists && existingCheck.isToday && !existingCheck.hasBrokenMedia) {
             console.log(`  ⏭️ Post already exists and is healthy: ${existingCheck.link}`);
@@ -241,7 +245,7 @@ async function main() {
         for (let attempt = 1; attempt <= 3; attempt++) {
             console.log(`  Uploading audio binary (${(uploadBuffer.length / 1024 / 1024).toFixed(1)} MB) [Attempt ${attempt}]...`);
             try {
-                const response = await context.request.post("https://ting.weiai.ai/wp-json/wp/v2/media", {
+                const response = await context.request.post(`${WP_URL}/media`, {
                     headers: {
                         "Authorization": AUTH_HEADER,
                         "Content-Type": "audio/mpeg",
@@ -265,7 +269,7 @@ async function main() {
                 mediaRes = { status: 500, data: { message: err.message } };
             }
             try {
-                await page.goto("https://ting.weiai.ai/", { waitUntil: "networkidle" });
+                await page.goto(`${WP_SITE}/`, { waitUntil: "networkidle" });
             } catch(e) {}
             await page.waitForTimeout(3000);
         }
@@ -303,9 +307,9 @@ async function main() {
         let postRes = null;
         if (existingCheck.exists) {
             // Update existing post
-            postRes = await page.evaluate(async ({ postId, pData, authHeader }) => {
+            postRes = await page.evaluate(async ({ postId, pData, authHeader, wpUrl }) => {
                 try {
-                    const res = await fetch(`https://ting.weiai.ai/wp-json/wp/v2/posts/${postId}`, {
+                    const res = await fetch(`${wpUrl}/posts/${postId}`, {
                         method: "POST",
                         headers: {
                             "Authorization": authHeader,
@@ -317,12 +321,12 @@ async function main() {
                 } catch(err) {
                     return { status: 500, data: { message: err.toString() } };
                 }
-            }, { postId: existingCheck.id, pData: postData, authHeader: AUTH_HEADER });
+            }, { postId: existingCheck.id, pData: postData, authHeader: AUTH_HEADER, wpUrl: WP_URL });
         } else {
             // Create new post
-            postRes = await page.evaluate(async ({ pData, authHeader }) => {
+            postRes = await page.evaluate(async ({ pData, authHeader, wpUrl }) => {
                 try {
-                    const res = await fetch("https://ting.weiai.ai/wp-json/wp/v2/posts", {
+                    const res = await fetch(`${wpUrl}/posts`, {
                         method: "POST",
                         headers: {
                             "Authorization": authHeader,
@@ -334,7 +338,7 @@ async function main() {
                 } catch(err) {
                     return { status: 500, data: { message: err.toString() } };
                 }
-            }, { pData: postData, authHeader: AUTH_HEADER });
+            }, { pData: postData, authHeader: AUTH_HEADER, wpUrl: WP_URL });
         }
 
         if (postRes.status === 201 || postRes.status === 200) {
